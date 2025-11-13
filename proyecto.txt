@@ -1,0 +1,208 @@
+Backend
+Main.py
+import sys
+import os
+
+# Agrega la raíz del proyecto al sys.path para encontrar el paquete frontend
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from frontend.gui import crear_gui
+
+if __name__ == "__main__":
+    crear_gui()
+----------------
+import boto3
+from botocore.exceptions import NoCredentialsError, ClientError
+
+# --- Configuración de AWS S3 ---
+BUCKET_NAME = "intelnegobucket"
+REGION_NAME = "us-east-2"
+
+# Crear cliente S3
+s3 = boto3.client("s3", region_name=REGION_NAME)
+
+
+# --- Funciones principales ---
+
+def subir_archivo(file_path: str) -> str:
+    """Sube un archivo local al bucket de S3."""
+    try:
+        file_name = file_path.split("/")[-1]
+        s3.upload_file(file_path, BUCKET_NAME, file_name)
+        print(f"✅ Archivo '{file_name}' subido correctamente.")
+        return file_name
+    except FileNotFoundError:
+        print("❌ Archivo no encontrado.")
+    except NoCredentialsError:
+        print("❌ Credenciales de AWS no configuradas correctamente.")
+    except ClientError as e:
+        print(f"❌ Error al subir archivo: {e}")
+
+
+def listar_archivos() -> list:
+    """Obtiene una lista con los nombres de los archivos en el bucket."""
+    try:
+        files = s3.list_objects_v2(Bucket=BUCKET_NAME)
+        return [obj["Key"] for obj in files.get("Contents", [])]
+    except ClientError as e:
+        print(f"❌ Error al listar archivos: {e}")
+        return []
+
+
+def descargar_archivo(file_name: str, save_path: str) -> None:
+    """Descarga un archivo del bucket al sistema local."""
+    try:
+        s3.download_file(BUCKET_NAME, file_name, save_path)
+        print(f"📥 Archivo '{file_name}' descargado en '{save_path}'.")
+    except ClientError as e:
+        print(f"❌ Error al descargar archivo: {e}")
+
+
+def eliminar_archivo(file_name: str) -> None:
+    """Elimina un archivo del bucket."""
+    try:
+        s3.delete_object(Bucket=BUCKET_NAME, Key=file_name)
+        print(f"🗑️ Archivo '{file_name}' eliminado del bucket.")
+    except ClientError as e:
+        print(f"❌ Error al eliminar archivo: {e}")
+
+
+def obtener_imagen(file_name: str) -> bytes:
+    """Obtiene los bytes de una imagen almacenada en el bucket."""
+    try:
+        obj = s3.get_object(Bucket=BUCKET_NAME, Key=file_name)
+        return obj["Body"].read()
+    except ClientError as e:
+        print(f"❌ Error al obtener imagen: {e}")
+        return b""
+---------------------
+from PIL import Image, ImageTk
+import io
+
+def previsualizar_imagen(data: bytes, size=(200, 200)):
+    try:
+        image = Image.open(io.BytesIO(data))
+        image.thumbnail(size)
+        return ImageTk.PhotoImage(image)
+    except Exception as e:
+        print(f"❌ Error al previsualizar imagen: {e}")
+        return None
+---------------------------------
+frontend: 
+import customtkinter as ctk
+import tkinter as tk
+from tkinter import filedialog, messagebox
+from PIL import Image, ImageTk
+
+
+from backend.s3_client import (
+    subir_archivo,
+    listar_archivos,
+    descargar_archivo,
+    eliminar_archivo,
+    obtener_imagen,
+)
+from backend.utils import previsualizar_imagen
+
+
+def crear_gui():
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
+
+    root = ctk.CTk()
+    root.title("S3_Bucket")
+    root.geometry("600x500")
+
+    # --- Parte superior ---
+    frame_top = ctk.CTkFrame(root, corner_radius=10, fg_color="#1f1f1f")
+    frame_top.pack(pady=10, padx=10, fill="x")
+
+    btn_subir = ctk.CTkButton(frame_top, text="Subir archivo")
+    btn_subir.pack(side="left", padx=10, pady=10)
+
+    btn_descargar = ctk.CTkButton(frame_top, text="Descargar")
+    btn_descargar.pack(side="left", padx=10, pady=10)
+
+    btn_eliminar = ctk.CTkButton(frame_top, text="Eliminar")
+    btn_eliminar.pack(side="left", padx=10, pady=10)
+
+    btn_listar = ctk.CTkButton(frame_top, text="Listar archivos")
+    btn_listar.pack(side="left", padx=10, pady=10)
+
+    # --- Parte inferior ---
+    frame_bottom = ctk.CTkFrame(root, corner_radius=10)
+    frame_bottom.pack(pady=10, padx=10, fill="both", expand=True)
+
+    listbox_frame = ctk.CTkFrame(frame_bottom, corner_radius=5)
+    listbox_frame.pack(side="left", fill="both", expand=True, padx=10, pady=10)
+
+    scrollbar = tk.Scrollbar(listbox_frame)
+    scrollbar.pack(side="right", fill="y")
+
+    listbox = tk.Listbox(listbox_frame, yscrollcommand=scrollbar.set)
+    listbox.pack(fill="both", expand=True)
+    scrollbar.config(command=listbox.yview)
+
+    frame_preview = ctk.CTkFrame(frame_bottom, width=250, height=250, corner_radius=10)
+    frame_preview.pack(side="right", padx=10, pady=10)
+    frame_preview.pack_propagate(False)
+
+    label_img = ctk.CTkLabel(frame_preview, text="")
+    label_img.pack(expand=True)
+
+    # --- Funciones internas ---
+    def actualizar_lista():
+        listbox.delete(0, tk.END)
+        for f in listar_archivos():
+            listbox.insert(tk.END, f)
+        label_img.configure(image='')
+
+    def subir():
+        path = filedialog.askopenfilename()
+        if path:
+            subir_archivo(path)
+            actualizar_lista()
+            messagebox.showinfo("Éxito", "Archivo subido")
+
+    def descargar():
+        sel = listbox.curselection()
+        if sel:
+            file_name = listbox.get(sel)
+            save_path = filedialog.asksaveasfilename(initialfile=file_name)
+            if save_path:
+                descargar_archivo(file_name, save_path)
+                messagebox.showinfo("Éxito", "Archivo descargado")
+
+    def eliminar():
+        sel = listbox.curselection()
+        if sel:
+            file_name = listbox.get(sel)
+            if messagebox.askyesno("Confirmar", f"¿Eliminar {file_name}?"):
+                eliminar_archivo(file_name)
+                actualizar_lista()
+
+    def previsualizar(event):
+        sel = listbox.curselection()
+        if sel:
+            file_name = listbox.get(sel)
+            if file_name.lower().endswith(('.png', '.jpg', '.jpeg', '.gif')):
+                data = obtener_imagen(file_name)
+                photo = previsualizar_imagen(data)
+                label_img.configure(image=photo)
+                label_img.image = photo
+
+    # --- Asignar eventos ---
+    btn_subir.configure(command=subir)
+    btn_descargar.configure(command=descargar)
+    btn_eliminar.configure(command=eliminar)
+    btn_listar.configure(command=actualizar_lista)
+    listbox.bind('<<ListboxSelect>>', previsualizar)
+
+    # --- Inicializar lista ---
+    actualizar_lista()
+
+    root.mainloop()
+-----------------
+__version__ = "1.0.0"

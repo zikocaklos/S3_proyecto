@@ -1,0 +1,5 @@
+boto3
+Pillow
+customtkinter
+
+git remote add https://github.com/zikocaklos/S3_proyecto
